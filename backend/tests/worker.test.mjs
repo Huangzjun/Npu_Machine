@@ -14,7 +14,7 @@ function database() {
   const connection = new DatabaseSync(':memory:');
   connection.exec(schema);
   connection.exec(readFileSync(new URL('../drizzle/0002_employee_suffix.sql', import.meta.url), 'utf8'));
-  for (const migration of ['0003_employee', '0004_activity', '0005_name']) {
+  for (const migration of ['0003_employee', '0004_activity', '0005_name', '0006_fifth_machine']) {
     connection.exec(readFileSync(new URL('../drizzle/' + migration + '.sql', import.meta.url), 'utf8'));
   }
   return {
@@ -60,7 +60,7 @@ function app(extra = {}) {
   return { db, call, reserve };
 }
 
-test('anonymous board lists four hosts and never includes private metrics fields', async () => {
+test('anonymous board lists five hosts and never includes private metrics fields', async () => {
   const { call } = app();
   assert.equal((await call('/')).status, 200);
   const body = { cpu: 68, memory: 21, disk: 31, hostname: 'private.host', cards: [
@@ -73,7 +73,8 @@ test('anonymous board lists four hosts and never includes private metrics fields
   const text = await response.text();
   assert.doesNotMatch(text, /private|token|hash/i);
   const { machines } = JSON.parse(text);
-  assert.equal(machines.length, 4);
+  assert.equal(machines.length, 5);
+  assert.equal(machines[4].name, '195.121.30.14');
   assert.equal(machines[0].status, 'online');
   assert.equal(machines[0].metrics.cards[0].processes, 2);
   assert.equal(machines[0].metrics.cards[0].utilization, 0);
@@ -116,7 +117,7 @@ test('a stale machine is distinct from a machine awaiting its first sample', asy
   const { db, call } = app();
   db.connection.prepare('INSERT INTO snapshots VALUES (1, ?, ?)').run(Date.now() - 91_000, '{"cards":[]}');
   assert.deepEqual((await (await call('/api/board')).json()).machines.map(machine => machine.status),
-    ['stale', 'pending', 'pending', 'pending']);
+    ['stale', 'pending', 'pending', 'pending', 'pending']);
 });
 
 

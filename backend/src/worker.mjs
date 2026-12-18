@@ -1,6 +1,6 @@
 import { PAGE } from './assets.mjs';
 
-const MACHINE_HOSTS = ['195.121.29.13', '195.121.32.16', '195.121.1.17', '195.121.3.19'];
+const MACHINE_HOSTS = ['195.121.29.13', '195.121.32.16', '195.121.1.17', '195.121.3.19', '195.121.30.14'];
 const MACHINES = MACHINE_HOSTS.map((host, i) => ({
   id: i + 1,
   name: host,
@@ -445,7 +445,7 @@ async function handleRequest(request, env, pagesRequest) {
       if (pathname === '/api/activity' && method === 'GET') return await activity(env, now);
       if (pathname === '/api/usage' && method === 'GET') return await usage(env, now, url.searchParams);
     }
-    const source = pathname.match(/^\/api\/ingest\/([1-4])$/);
+    const source = pathname.match(/^\/api\/ingest\/([1-5])$/);
     if (source && method === 'POST') return await ingest(request, env, Number(source[1]));
     const origin = request.headers.get('origin');
     const sameHost = !origin || origin === url.origin || pagesRequest;

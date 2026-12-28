@@ -25,6 +25,8 @@ DEFAULT_NODES = [
 MINUTE_MS = 60_000
 MAX_AGE_MS = 75_000
 HISTORY_RETENTION_MS = 12 * 60 * MINUTE_MS
+WRITE_SPACING_SEC = 1.0
+MAX_BACKOFF_SEC = 600
 SAMPLE_PATH = "/var/lib/npu-board-cache/latest.json"
 READ_SAMPLE_SCRIPT = "/opt/npu-board/mac-cache/read_sample.py"
 TOKEN_HEX_LEN = 64
@@ -228,7 +230,7 @@ def github_request(opener, method, url, token, body=None):
         return resp.status, json.loads(resp.read().decode("utf-8"))
 
 
-def publish_orphan_branch(opener, repo, branch, file_path, content_str, token):
+def publish_orphan_branch(opener, repo, branch, file_path, content_str, token, write_spacing=WRITE_SPACING_SEC):
     base = f"https://api.github.com/repos/{repo}"
 
     _, tree = github_request(
@@ -245,6 +247,8 @@ def publish_orphan_branch(opener, repo, branch, file_path, content_str, token):
             }]
         },
     )
+    if write_spacing > 0:
+        time.sleep(write_spacing)
     _, commit = github_request(
         opener,
         "POST",
@@ -256,11 +260,15 @@ def publish_orphan_branch(opener, repo, branch, file_path, content_str, token):
             "parents": [],
         },
     )
+    if write_spacing > 0:
+        time.sleep(write_spacing)
     ref_url = f"{base}/git/refs/heads/{branch}"
     try:
         github_request(opener, "PATCH", ref_url, token, {"sha": commit["sha"], "force": True})
     except urllib.error.HTTPError as exc:
         if exc.code in (404, 422):
+            if write_spacing > 0:
+                time.sleep(write_spacing)
             github_request(
                 opener,
                 "POST",
@@ -273,16 +281,73 @@ def publish_orphan_branch(opener, repo, branch, file_path, content_str, token):
     return commit["sha"]
 
 
+def load_backoff(backoff_file):
+    if not backoff_file or not backoff_file.exists():
+        return {"until": 0.0, "streak": 0}
+    try:
+        data = json.loads(backoff_file.read_text(encoding="utf-8"))
+        return {"until": float(data.get("until", 0.0)), "streak": int(data.get("streak", 0))}
+    except Exception:
+        return {"until": 0.0, "streak": 0}
+
+
+def save_backoff(backoff_file, until_ts, streak):
+    if not backoff_file:
+        return
+    backoff_file.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=backoff_file.parent, delete=False) as tmp:
+        json.dump({"until": until_ts, "streak": streak}, tmp, separators=(",", ":"))
+        os.fchmod(tmp.fileno(), 0o600)
+    os.replace(tmp.name, backoff_file)
+
+
+def clear_backoff(backoff_file):
+    if backoff_file and backoff_file.exists():
+        try:
+            backoff_file.unlink()
+        except OSError:
+            pass
+
+
+def compute_rate_limit_wait(exc, body, streak):
+    headers = exc.headers or {}
+    retry_after = headers.get("Retry-After")
+    now = time.time()
+    if retry_after:
+        retry_after = retry_after.strip()
+        if retry_after.isdigit():
+            return max(60, min(MAX_BACKOFF_SEC, int(retry_after)))
+        try:
+            target = email.utils.parsedate_to_datetime(retry_after).timestamp()
+            return max(60, min(MAX_BACKOFF_SEC, int(target - now) + 2))
+        except Exception:
+            pass
+    remaining = headers.get("X-RateLimit-Remaining")
+    reset_hdr = headers.get("X-RateLimit-Reset")
+    if remaining == "0" and reset_hdr and reset_hdr.strip().isdigit():
+        wait = int(reset_hdr.strip()) - int(now) + 5
+        return max(60, min(MAX_BACKOFF_SEC, wait))
+    is_rate_limit = exc.code == 429 or "rate limit" in body.lower() or "abuse" in body.lower()
+    if not is_rate_limit:
+        return None
+    return min(MAX_BACKOFF_SEC, 120 * (2 ** min(streak, 3)))
+
+
 def main():
     nodes = load_nodes()
     ssh_config = os.environ.get("NPU_CLUSTER_SSH_CONFIG", "/mnt/share/h00944024/.ssh_cluster/config")
     state_dir = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/npu-board-github"))
     state_file = state_dir / "history.json"
+    backoff_file = state_dir / "backoff.json"
     use_proxy = os.environ.get("GITHUB_USE_PROXY", "0") == "1"
+    write_spacing = float(os.environ.get("GITHUB_WRITE_SPACING_SEC", str(WRITE_SPACING_SEC)))
     handlers = [] if use_proxy else [urllib.request.ProxyHandler({})]
     opener = urllib.request.build_opener(*handlers)
     token = os.environ.get("GITHUB_TELEMETRY_TOKEN", "").strip()
-    current_ms = fetch_utc_now_ms(opener, token) if token else now_ms()
+
+    backoff = load_backoff(backoff_file)
+    in_cooldown = "--dry-run" not in sys.argv[1:] and time.time() < backoff["until"]
+    current_ms = fetch_utc_now_ms(opener, token) if (token and not in_cooldown) else now_ms()
     payload, errors = build_payload(nodes, ssh_config, state_file, current_ms)
     for err in errors:
         print(err, file=sys.stderr)
@@ -294,6 +359,10 @@ def main():
             "payloadBytes": len(json.dumps(payload, separators=(",", ":"))),
         }))
         return 0 if payload["records"] else 1
+    if in_cooldown:
+        left = max(1, int(backoff["until"] - time.time()))
+        print(f"Rate-limit cooldown active ({left}s remaining); saved local history and skipped push", file=sys.stderr)
+        return 0
     if not payload["records"]:
         print("No valid node snapshots collected; skipping publish", file=sys.stderr)
         return 1
@@ -306,12 +375,18 @@ def main():
         return 1
     content_str = json.dumps(payload, separators=(",", ":"))
     try:
-        sha = publish_orphan_branch(opener, repo, branch, file_path, content_str, token)
+        sha = publish_orphan_branch(opener, repo, branch, file_path, content_str, token, write_spacing=write_spacing)
+        clear_backoff(backoff_file)
         if "--verbose" in sys.argv[1:]:
             print(f"Published {len(payload['records'])} machines to {repo}@{branch} ({sha[:8]})")
         return 0
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")[:300]
+        wait_sec = compute_rate_limit_wait(exc, body, backoff["streak"]) if exc.code in (403, 429) else None
+        if wait_sec is not None:
+            save_backoff(backoff_file, time.time() + wait_sec, backoff["streak"] + 1)
+            print(f"GitHub rate-limited (HTTP {exc.code}); cooling down for {wait_sec}s: {body}", file=sys.stderr)
+            return 0
         print(f"GitHub publish rejected (HTTP {exc.code}): {body}", file=sys.stderr)
         return 1
     except (urllib.error.URLError, TimeoutError, OSError) as exc:

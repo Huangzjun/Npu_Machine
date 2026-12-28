@@ -30,7 +30,7 @@ python3 tests/collector_test.py
 
 直传不可达时，支持两种中转方式，中转与站点共用同一组独立的 `RELAY_TOKEN_1` 至 `RELAY_TOKEN_5` 机密值（64 位十六进制），每份快照均带 HMAC-SHA256 签名，密钥不随快照传输：
 
-1. **GitHub 遥测分支（推荐，无需公网端口、无需 Mac）**：在一台可互通全部节点的服务器上运行 `collector/github_publish.py`（配套 `npu-board-github.service` / `.timer`），每 30 秒聚合 5 台节点的本地缓存，并以单提交孤儿分支强制推送至 `telemetry` 分支的 `metrics.json`（同时附带最近 12 小时签名采样以防使用看板出现空洞）。站点配置 `COLLECTOR_RELAY_URL` 为 `https://api.github.com/repos/<owner>/<repo>/contents/metrics.json?ref=telemetry` 以及只读 `COLLECTOR_RELAY_TOKEN`，即可按需拉取（内置 15 秒节流）。
+1. **GitHub 遥测分支（推荐，无需公网端口、无需 Mac）**：在一台可互通全部节点的服务器上运行 `collector/github_publish.py`（配套 `npu-board-github.service` / `.timer`），每 60 秒聚合 5 台节点的本地缓存，写请求之间间隔 1 秒并以单提交孤儿分支强制推送至 `telemetry` 分支的 `metrics.json`（同时附带最近 12 小时签名采样及限流退避）。站点配置 `COLLECTOR_RELAY_URL` 为 `https://api.github.com/repos/<owner>/<repo>/contents/metrics.json?ref=telemetry` 以及只读 `COLLECTOR_RELAY_TOKEN`，即可按需拉取（内置 30 秒节流，180 秒离线判定）。
 2. **内网 HTTP 中转**：运行 `collector/relay.py` 和 `npu-board-relay.service`，站点用 `COLLECTOR_RELAY_URL` 读取 `/v1/metrics`。
 
 ## Mac 中转与 GitHub Pages

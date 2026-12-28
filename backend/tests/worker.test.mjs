@@ -115,7 +115,7 @@ test('only the original browser can extend or release, and expired reservations 
 
 test('a stale machine is distinct from a machine awaiting its first sample', async () => {
   const { db, call } = app();
-  db.connection.prepare('INSERT INTO snapshots VALUES (1, ?, ?)').run(Date.now() - 91_000, '{"cards":[]}');
+  db.connection.prepare('INSERT INTO snapshots VALUES (1, ?, ?)').run(Date.now() - 181_000, '{"cards":[]}');
   assert.deepEqual((await (await call('/api/board')).json()).machines.map(machine => machine.status),
     ['stale', 'pending', 'pending', 'pending', 'pending']);
 });
@@ -134,7 +134,7 @@ test('relay snapshots require a valid machine signature and fresh timestamp', as
   t.mock.method(globalThis, 'fetch', async () => Response.json({ records: [
     { machine: 1, timestamp, sample, signature },
     { machine: 2, timestamp, sample, signature },
-    { machine: 3, timestamp: timestamp - 100_000, sample, signature },
+    { machine: 3, timestamp: timestamp - 190_000, sample, signature },
   ] }));
   const { machines } = await (await call('/api/board')).json();
   assert.equal(machines[0].status, 'online');

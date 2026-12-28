@@ -208,3 +208,43 @@ test('ingest logs job and connectivity changes and usage reports half-hour slots
   assert.equal(report.summary.minutes >= 1, true);
   assert.equal((await call('/api/usage?from=' + from + '&to=' + (from + 3 * 86_400_000))).status, 400);
 });
+
+test('GitHub raw relay supports auth token, history backfill and pull throttling', async t => {
+  const now = Date.now();
+  const minuteAt = Math.floor((now - 120_000) / 60_000) * 60_000;
+  const timestamp = now - 1000;
+  const sample = JSON.stringify({ cpu: 30, cards: [{ id: 0, utilization: 50, hbmUsed: 40, hbmTotal: 100, processes: 1 }] });
+  const signature = createHmac('sha256', Buffer.from(collector, 'hex')).update(timestamp + '\n' + sample).digest('hex');
+  const historyRows = JSON.stringify([[minuteAt, 75, 60, 4]]);
+  const historySig = createHmac('sha256', Buffer.from(collector, 'hex')).update('history\n' + historyRows).digest('hex');
+  const { call } = app({
+    COLLECTOR_RELAY_URL: 'https://api.github.com/repos/example/npu/contents/metrics.json?ref=telemetry',
+    COLLECTOR_RELAY_TOKEN: 'gh_test_token',
+    RELAY_TOKEN_1: collector,
+    RELAY_TOKEN_2: outsider,
+  });
+  let fetchCount = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    fetchCount++;
+    assert.equal(init.headers.authorization, 'Bearer gh_test_token');
+    assert.ok(init.headers['user-agent']);
+    return new Response(JSON.stringify({
+      records: [{ machine: 1, timestamp, sample, signature }],
+      history: [
+        { machine: 1, samples: historyRows, signature: historySig },
+        { machine: 2, samples: historyRows, signature: historySig },
+      ],
+    }), { headers: { 'content-type': 'application/vnd.github.raw+json; charset=utf-8' } });
+  });
+
+  const first = await (await call('/api/board')).json();
+  assert.equal(first.machines[0].status, 'online');
+  await call('/api/board');
+  assert.equal(fetchCount, 1);
+
+  const from = minuteAt - 60_000;
+  const report = await (await call('/api/usage?from=' + from + '&to=' + (from + 86_400_000))).json();
+  assert.equal(report.cells.length, 1);
+  assert.equal(report.cells[0][1], 1);
+  assert.equal(report.summary.minutes >= 2, true);
+});

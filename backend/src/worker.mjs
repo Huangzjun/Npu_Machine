@@ -11,12 +11,14 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const MAX_DURATION = DAY;
 const STALE_AFTER = 90_000;
+const RELAY_PULL_INTERVAL = 15_000;
 const SAMPLE_RETENTION = 7 * DAY;
 const EVENT_RETENTION = 30 * DAY;
 const USAGE_SLOT = 30 * MINUTE;
 const RESERVATION_JSON = "json_object('team', team, 'name', name, 'cards', json(cards), 'endsAt', ends_at)";
 const MACHINE_METRICS = ['cpu', 'memory', 'disk'];
 const TOKEN = /^[a-f0-9]{64}$/;
+const relayAttempts = new WeakMap();
 const security = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
@@ -38,8 +40,11 @@ function page(value) {
 
 class ValidationError extends Error {}
 
-async function readBody(request, limit = 16384) {
-  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+async function readBody(request, limit = 16384, allowRaw = false) {
+  const type = request.headers.get('content-type')?.toLowerCase() ?? '';
+  const validType = type.startsWith('application/json') ||
+    (allowRaw && (type.startsWith('application/vnd.github.raw+json') || type.startsWith('text/plain')));
+  if (!validType) {
     throw new ValidationError('请求格式无效');
   }
   const reader = request.body?.getReader();
@@ -217,24 +222,92 @@ async function verifyReading(env, record, now, previous) {
   }
 }
 
+async function verifyHistory(entry, env, now, existing) {
+  if (!entry || typeof entry !== 'object') return [];
+  const { machine: id, samples, signature } = entry;
+  const machine = MACHINES.find(item => item.id === id);
+  const secret = env['RELAY_TOKEN_' + id];
+  if (!machine || !TOKEN.test(secret ?? '') || !TOKEN.test(signature ?? '') ||
+      typeof samples !== 'string' || samples.length > 131_072) return [];
+  const key = await crypto.subtle.importKey('raw', bytesFromHex(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  const message = new TextEncoder().encode('history\n' + samples);
+  if (!await crypto.subtle.verify('HMAC', key, bytesFromHex(signature), message)) return [];
+  let rows;
+  try {
+    rows = JSON.parse(samples);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(rows) || rows.length > 1440) return [];
+  const minAt = now - DAY;
+  const maxAt = now + 10_000;
+  const pending = [];
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 4) continue;
+    const [at, util, hbm, busy] = row;
+    if (!Number.isSafeInteger(at) || at % MINUTE !== 0 || at < minAt || at > maxAt) continue;
+    if (existing.has(at + ':' + id)) continue;
+    const validUtil = util === null || (Number.isInteger(util) && util >= 0 && util <= 100);
+    const validHbm = hbm === null || (Number.isInteger(hbm) && hbm >= 0 && hbm <= 100);
+    const validBusy = busy === null || (Number.isInteger(busy) && busy >= 0 && busy <= machine.cards.length);
+    if (!validUtil || !validHbm || !validBusy) continue;
+    existing.add(at + ':' + id);
+    pending.push([at, id, util, hbm, busy]);
+  }
+  return pending;
+}
+
+function historyStatements(env, rows) {
+  const capped = rows.slice(0, 600);
+  const statements = [];
+  for (let i = 0; i < capped.length; i += 15) {
+    const chunk = capped.slice(i, i + 15);
+    const placeholders = chunk.map(() => '(?, ?, ?, ?, ?)').join(', ');
+    statements.push(
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO samples (at, machine_id, utilization, hbm, busy) VALUES ${placeholders}`
+      ).bind(...chunk.flat()),
+    );
+  }
+  return statements;
+}
+
 async function refreshRelay(env, now) {
   if (!env.COLLECTOR_RELAY_URL) return;
+  const lastAttempt = relayAttempts.get(env.DB) ?? 0;
+  if (now - lastAttempt < RELAY_PULL_INTERVAL) return;
+  relayAttempts.set(env.DB, now);
   const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 3000);
+  const deadline = setTimeout(() => controller.abort(), 5000);
   try {
+    const headers = {
+      accept: 'application/vnd.github.raw+json, application/json',
+      'user-agent': 'shared-npu-board',
+    };
+    if (env.COLLECTOR_RELAY_TOKEN) headers.authorization = 'Bearer ' + env.COLLECTOR_RELAY_TOKEN;
     const response = await fetch(env.COLLECTOR_RELAY_URL, {
       signal: controller.signal,
       redirect: 'manual',
+      headers,
     });
     if (!response.ok) {
       console.warn('Telemetry relay responded with HTTP', response.status);
       return;
     }
-    const { records } = await readBody(response, 85_000);
-    if (!Array.isArray(records) || records.length > MACHINES.length) return;
-    const previous = await previousSnapshots(env);
-    const readings = (await Promise.all(records.map(record => verifyReading(env, record, now, previous)))).filter(Boolean);
-    if (readings.length) await env.DB.batch([...readings.flat(), ...pruneStatements(env, now)]);
+    const { records, history } = await readBody(response, 524_288, true);
+    const statements = [];
+    if (Array.isArray(records) && records.length <= MACHINES.length) {
+      const previous = await previousSnapshots(env);
+      const readings = (await Promise.all(records.map(record => verifyReading(env, record, now, previous)))).filter(Boolean);
+      statements.push(...readings.flat());
+    }
+    if (Array.isArray(history) && history.length <= MACHINES.length) {
+      const { results } = await env.DB.prepare('SELECT at, machine_id FROM samples WHERE at >= ?').bind(now - DAY).all();
+      const existing = new Set(results.map(row => row.at + ':' + row.machine_id));
+      const verified = (await Promise.all(history.map(entry => verifyHistory(entry, env, now, existing)))).flat();
+      statements.push(...historyStatements(env, verified));
+    }
+    if (statements.length) await env.DB.batch([...statements, ...pruneStatements(env, now)]);
   } catch (error) {
     const message = String(error.message || '').replaceAll(env.COLLECTOR_RELAY_URL, '[relay]').slice(0, 160);
     console.warn('Telemetry relay unavailable', error.name, message);
@@ -296,6 +369,7 @@ async function usage(env, now, params) {
       from < now - SAMPLE_RETENTION - DAY || from > now) {
     throw new ValidationError('统计时间范围无效');
   }
+  await refreshRelay(env, now);
   const [cells, summary, peak, counts] = await env.DB.batch([
     env.DB.prepare(
       'SELECT CAST((at - ?) / ? AS INTEGER) AS slot, machine_id, ROUND(AVG(utilization)) AS utilization, ' +

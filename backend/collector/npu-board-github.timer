@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish signed 5-node NPU telemetry to GitHub every 30 seconds
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

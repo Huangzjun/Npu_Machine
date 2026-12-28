@@ -26,9 +26,12 @@ python3 tests/collector_test.py
 
 登记时填写姓名，看板公开显示。为兼容旧页面，接口在缺少 `name` 时把 `employee` 字段当作姓名。早期登记存过的工号列仍在数据库中，但不再返回或显示。
 
-## 遥测中转
+## 遥测中转与 GitHub 推送
 
-直传不可达时，可在一台机器运行 `collector/relay.py` 和 `npu-board-relay.service`。中转与站点使用同一组独立的 `RELAY_TOKEN_1` 至 `RELAY_TOKEN_4` 机密值。中转服务的环境文件用 `COLLECTOR_TOKEN_1` 至 `COLLECTOR_TOKEN_5` 对应同一组密钥。站点用 `COLLECTOR_RELAY_URL` 读取 `/v1/metrics`。采集端设 `NPU_BOARD_TRANSPORT=relay`，将上报地址指向中转的 `/api/ingest/<机器编号>`。中转链路只传已准许公开的指标。每份快照会独立签名，密钥不随快照传输。
+直传不可达时，支持两种中转方式，中转与站点共用同一组独立的 `RELAY_TOKEN_1` 至 `RELAY_TOKEN_5` 机密值（64 位十六进制），每份快照均带 HMAC-SHA256 签名，密钥不随快照传输：
+
+1. **GitHub 遥测分支（推荐，无需公网端口、无需 Mac）**：在一台可互通全部节点的服务器上运行 `collector/github_publish.py`（配套 `npu-board-github.service` / `.timer`），每 30 秒聚合 5 台节点的本地缓存，并以单提交孤儿分支强制推送至 `telemetry` 分支的 `metrics.json`（同时附带最近 12 小时签名采样以防使用看板出现空洞）。站点配置 `COLLECTOR_RELAY_URL` 为 `https://api.github.com/repos/<owner>/<repo>/contents/metrics.json?ref=telemetry` 以及只读 `COLLECTOR_RELAY_TOKEN`，即可按需拉取（内置 15 秒节流）。
+2. **内网 HTTP 中转**：运行 `collector/relay.py` 和 `npu-board-relay.service`，站点用 `COLLECTOR_RELAY_URL` 读取 `/v1/metrics`。
 
 ## Mac 中转与 GitHub Pages
 

@@ -1,0 +1,16 @@
+[Unit]
+Description=Publish signed 5-node NPU telemetry snapshot to GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/npu-board/github_publish.py
+EnvironmentFile=/etc/npu-board/github-publisher.env
+StateDirectory=npu-board-github
+StateDirectoryMode=0700
+TimeoutStartSec=25s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+Nice=10

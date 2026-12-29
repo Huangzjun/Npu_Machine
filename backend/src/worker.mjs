@@ -14,11 +14,18 @@ const STALE_AFTER = 180_000;
 const RELAY_PULL_INTERVAL = 30_000;
 const SAMPLE_RETENTION = 7 * DAY;
 const EVENT_RETENTION = 30 * DAY;
+const MESSAGE_RETENTION = 30 * DAY;
+const MESSAGE_LIMIT = 100;
+const MESSAGE_MAX_LEN = 300;
+const MESSAGE_COOLDOWN = 3_000;
+const MESSAGE_WINDOW = 10 * MINUTE;
+const MESSAGE_WINDOW_MAX = 15;
 const USAGE_SLOT = 30 * MINUTE;
 const RESERVATION_JSON = "json_object('team', team, 'name', name, 'cards', json(cards), 'endsAt', ends_at)";
 const MACHINE_METRICS = ['cpu', 'memory', 'disk'];
 const TOKEN = /^[a-f0-9]{64}$/;
 const relayAttempts = new WeakMap();
+const messagesReady = new WeakSet();
 const security = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
@@ -480,7 +487,79 @@ async function manage(request, env, now, id) {
   return new Response(null, { status: 204 });
 }
 
-const crossOriginPaths = /^\/api\/(?:board|activity|usage|reservations(?:\/[0-9a-f-]{36})?)$/;
+async function ensureMessagesTable(env) {
+  if (messagesReady.has(env.DB)) return;
+  await env.DB.prepare(
+    'CREATE TABLE IF NOT EXISTS messages (' +
+    'id TEXT PRIMARY KEY, at INTEGER NOT NULL, name TEXT NOT NULL, ' +
+    "team TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, key_hash TEXT NOT NULL)"
+  ).run();
+  await env.DB.batch([
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS messages_at ON messages (at)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS messages_key_at ON messages (key_hash, at)'),
+  ]);
+  messagesReady.add(env.DB);
+}
+
+async function listMessages(env, now) {
+  await ensureMessagesTable(env);
+  const [, rows] = await env.DB.batch([
+    env.DB.prepare('DELETE FROM messages WHERE at < ?').bind(now - MESSAGE_RETENTION),
+    env.DB.prepare('SELECT id, at, name, team, text FROM messages ORDER BY at DESC, id DESC LIMIT ?').bind(MESSAGE_LIMIT),
+  ]);
+  return reply({
+    now,
+    messages: rows.results.reverse().map(row => ({
+      id: row.id, at: row.at, name: row.name, team: row.team, text: row.text,
+    })),
+  });
+}
+
+async function postMessage(request, env, now) {
+  const key = await managementHash(request);
+  if (!key) return reply({ error: '请从看板发送消息' }, 400);
+  const input = await readBody(request, 2048);
+  const name = typeof input.name === 'string' ? input.name.normalize('NFKC').trim().replace(/[ ]+/g, ' ') : '';
+  if (!name || [...name].length > 32 || !/^[\p{L}\p{N}][\p{L}\p{N}\p{M} ·.'_-]*$/u.test(name)) {
+    throw new ValidationError('请输入有效的姓名（1 至 32 字）');
+  }
+  const team = typeof input.team === 'string' ? input.team.normalize('NFKC').trim().replace(/[ ]+/g, ' ') : '';
+  if (team && ([...team].length > 32 || !/^[\p{L}\p{N}][\p{L}\p{N}\p{M} _().·&+—-]*$/u.test(team))) {
+    throw new ValidationError('请输入有效的团队名称（1 至 32 字）');
+  }
+  const rawText = typeof input.text === 'string' ? input.text.normalize('NFKC') : '';
+  const text = rawText.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
+  if (!text || [...text].length > MESSAGE_MAX_LEN) {
+    throw new ValidationError('请输入消息内容（1 至 300 字）');
+  }
+  await ensureMessagesTable(env);
+  const { results } = await env.DB.prepare(
+    'SELECT COUNT(*) AS total, MAX(at) AS latest FROM messages WHERE key_hash = ? AND at > ?'
+  ).bind(key, now - MESSAGE_WINDOW).all();
+  const rate = results[0] ?? {};
+  if ((rate.latest && now - rate.latest < MESSAGE_COOLDOWN) || (rate.total ?? 0) >= MESSAGE_WINDOW_MAX) {
+    return reply({ error: '发送过于频繁，请稍后再试' }, 429);
+  }
+  const id = crypto.randomUUID();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM messages WHERE at < ?').bind(now - MESSAGE_RETENTION),
+    env.DB.prepare(
+      'INSERT INTO messages (id, at, name, team, text, key_hash) VALUES (?, ?, ?, ?, ?, ?)'
+    ).bind(id, now, name, team, text, key),
+  ]);
+  return reply({ id, at: now, name, team, text }, 201);
+}
+
+async function deleteMessage(request, env, id) {
+  const key = await managementHash(request);
+  if (!key) return reply({ error: '无法撤回该消息' }, 403);
+  await ensureMessagesTable(env);
+  const result = await env.DB.prepare('DELETE FROM messages WHERE id = ? AND key_hash = ?').bind(id, key).run();
+  if (!result.meta.changes) return reply({ error: '消息不存在或无权撤回' }, 404);
+  return new Response(null, { status: 204 });
+}
+
+const crossOriginPaths = /^\/api\/(?:board|activity|usage|messages(?:\/[0-9a-f-]{36})?|reservations(?:\/[0-9a-f-]{36})?)$/;
 
 function pagesCors(request, response) {
   const headers = new Headers(response.headers);
@@ -518,15 +597,21 @@ async function handleRequest(request, env, pagesRequest) {
       if (pathname === '/api/board' && method === 'GET') return await board(env, now);
       if (pathname === '/api/activity' && method === 'GET') return await activity(env, now);
       if (pathname === '/api/usage' && method === 'GET') return await usage(env, now, url.searchParams);
+      if (pathname === '/api/messages' && method === 'GET') return await listMessages(env, now);
     }
     const source = pathname.match(/^\/api\/ingest\/([1-5])$/);
     if (source && method === 'POST') return await ingest(request, env, Number(source[1]));
     const origin = request.headers.get('origin');
     const sameHost = !origin || origin === url.origin || pagesRequest;
-    if (pathname.startsWith('/api/reservations') && !sameHost) return reply({ error: '请求来源无效' }, 403);
+    if ((pathname.startsWith('/api/reservations') || pathname.startsWith('/api/messages')) && !sameHost) {
+      return reply({ error: '请求来源无效' }, 403);
+    }
     if (pathname === '/api/reservations' && method === 'POST') return await reserve(request, env, now);
     const management = pathname.match(/^\/api\/reservations\/([0-9a-f-]{36})$/);
     if (management && ['PATCH', 'DELETE'].includes(method)) return await manage(request, env, now, management[1]);
+    if (pathname === '/api/messages' && method === 'POST') return await postMessage(request, env, now);
+    const messageId = pathname.match(/^\/api\/messages\/([0-9a-f-]{36})$/);
+    if (messageId && method === 'DELETE') return await deleteMessage(request, env, messageId[1]);
     return reply({ error: '页面不存在' }, 404);
   } catch (error) {
     if (error instanceof ValidationError) return reply({ error: error.message }, 400);

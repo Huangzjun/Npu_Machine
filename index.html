@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <title>NPU 资源看板</title>
   <meta name="board-api-origin" content="https://shared-npu-board-4.aptraisin1.chatgpt.site">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-DdnmehwByKC2dK45vFLEFpVtqcmhaHylo8PfDL9mL0Y='; script-src 'sha256-dL1OwUEGaPU3QIyNKlDBiibkJ4wktS3dwHFogZbumKM='; connect-src https://shared-npu-board-4.aptraisin1.chatgpt.site; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-HQ0hisvcCaofO67OaLkQKVVdaCWXN3tbkk02BMOnAAQ='; script-src 'sha256-Quf6CcRi7LpcIM4G+PITMz20aasKbJH8mtLLIGj2SYk='; connect-src https://shared-npu-board-4.aptraisin1.chatgpt.site; base-uri 'none'; form-action 'none'">
   <style>:root{color-scheme:light;font-family:"PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;line-height:1.5;color:#17231c;background:#f5f6f4;--surface:#fff;--ink:#17231c;--muted:#68736c;--faint:#98a29b;--rule:#e3e8e4;--soft:#f3f5f3;--green:#2f7a4d;--green-soft:#e9f3ec;--green-line:#cfe3d5;--primary:#5c9d74;--amber:#93600f;--amber-soft:#fcf1dc;--red:#bf4547;--red-soft:#fcecec;--blue:#3a64a8;--blue-soft:#e8eef8;--mono:ui-monospace,"SFMono-Regular",Menlo,monospace;--radius:18px;--shadow:0 1px 3px #1a2a200a}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -103,12 +103,35 @@ progress.hbm{--meter:#7fb592}
 .group-actions button{background:#fff;border-color:#efdcb5}
 .res-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;padding-top:11px;border-top:1px solid var(--rule);color:var(--muted);font-size:.78rem}
 .empty{text-align:center;color:var(--muted);border:1px dashed var(--rule);border-radius:14px;padding:30px;font-size:.86rem}
-.activity{position:sticky;top:16px}
+.sidebar{display:flex;flex-direction:column;gap:18px;position:sticky;top:16px}
+.chat-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.chat-list{display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;margin:12px 0;padding-right:4px;scrollbar-width:thin}
+.msg{padding:9px 11px;border-radius:12px;background:var(--soft);border:1px solid var(--rule)}
+.msg.mine{background:#f5faf6;border-color:var(--green-line)}
+.msg-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:.74rem}
+.msg-author{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg-author strong{color:var(--ink);font-weight:700}
+.msg-team{color:var(--green);margin-left:5px;font-weight:650}
+.msg-meta{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;color:var(--faint);font-size:.68rem;font-variant-numeric:tabular-nums}
+.msg-del{border:none;background:none;padding:0;color:var(--faint);font-size:.68rem;font-weight:650;box-shadow:none}
+.msg-del:hover{color:var(--red);box-shadow:none}
+.msg-text{margin-top:4px;font-size:.8rem;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
+.chat-list .empty{padding:18px 12px;font-size:.78rem}
+.chat-form{display:flex;flex-direction:column;gap:7px;padding-top:10px;border-top:1px solid var(--rule)}
+.chat-who{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.chat-who input{padding:6px 9px;font-size:.78rem}
+.chat-compose{display:flex;gap:6px;align-items:flex-end}
+.chat-compose textarea{flex:1;min-width:0;resize:none;padding:7px 10px;border:1px solid var(--rule);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;font-size:.8rem;line-height:1.4}
+.chat-compose textarea:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px #5c9d7422}
+#chat-send{padding:8px 13px;align-self:stretch}
+#chat-error{color:var(--red);font-size:.74rem}
+#chat-error:empty{display:none}
+.chat-note{color:var(--faint);font-size:.68rem}
 .activity select{margin-bottom:14px}
 .act-actions{display:flex;justify-content:space-between;align-items:center;margin:-4px 0 10px;color:var(--faint);font-size:.72rem}
 .act-actions button{border:none;background:none;padding:0;color:var(--faint);font-size:.72rem;font-weight:600;box-shadow:none}
 .act-actions button:hover{color:var(--red)}
-.timeline{max-height:600px;overflow-y:auto;padding-right:4px;scrollbar-width:thin}
+.timeline{max-height:380px;overflow-y:auto;padding-right:4px;scrollbar-width:thin}
 .act{position:relative;padding:0 0 18px 20px}
 .act::before{content:"";position:absolute;left:4px;top:14px;bottom:0;width:1px;background:var(--rule)}
 .act:last-child::before{display:none}
@@ -175,7 +198,7 @@ tr:last-child td{border-bottom:none}
 td.num{font-variant-numeric:tabular-nums}
 .footnote{color:var(--faint);font-size:.72rem;margin-top:12px}
 #notice{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:12px;background:#1f3a2a;color:#fff;max-width:90vw;font-size:.88rem;box-shadow:0 10px 30px #17231c40}
-@media(max-width:1180px){.layout{grid-template-columns:1fr}.activity{position:static}.timeline{max-height:420px}}
+@media(max-width:1180px){.layout{grid-template-columns:1fr}.sidebar{position:static}.timeline{max-height:420px}}
 @media(max-width:900px){.strip{grid-template-columns:1fr}.kpis,.usage-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.machines{grid-template-columns:1fr}}
 @media(max-width:620px){main{padding:24px 12px 48px}.hero{flex-direction:column;align-items:flex-start}.hero-actions button{padding:8px 12px}.section{padding:16px}.npus{grid-template-columns:repeat(2,minmax(0,1fr))}#search{width:100%}.tools,.tools .field{width:100%}.tools select{width:100%}.form-columns{grid-template-columns:1fr}dialog{padding:18px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -237,13 +260,35 @@ td.num{font-variant-numeric:tabular-nums}
         <p id="empty" class="empty" data-en="No NPUs match the current filters." hidden>当前筛选条件下没有 NPU。</p>
       </section>
 
-      <aside class="panel section activity" aria-labelledby="activity-title">
-        <span class="eyebrow">Activity</span>
-        <h2 id="activity-title" data-en="Activity log">使用记录</h2>
-        <select id="activity-filter" aria-label="筛选使用记录" data-en-aria="Filter activity"><option value="" data-en="All resources">全部资源</option></select>
-        <div class="act-actions"><span id="activity-count"></span></div>
-        <ul id="timeline" class="timeline"></ul>
-      </aside>
+      <div class="sidebar">
+        <aside class="panel section chat" aria-labelledby="chat-title">
+          <div class="chat-head">
+            <div><span class="eyebrow">Chat</span><h2 id="chat-title" data-en="Team chat">团队交流</h2></div>
+            <span id="chat-count" class="count"></span>
+          </div>
+          <ul id="chat-list" class="chat-list" aria-live="polite"></ul>
+          <form id="chat-form" class="chat-form">
+            <div class="chat-who">
+              <input id="chat-name" required maxlength="32" placeholder="姓名" data-en-placeholder="Your name" aria-label="姓名" data-en-aria="Your name" autocomplete="name">
+              <input id="chat-team" maxlength="32" placeholder="团队（选填）" data-en-placeholder="Team (optional)" aria-label="团队（选填）" data-en-aria="Team (optional)" autocomplete="organization">
+            </div>
+            <div class="chat-compose">
+              <textarea id="chat-text" rows="2" required maxlength="300" placeholder="发消息给所有人… (Enter 发送)" data-en-placeholder="Message everyone… (Enter to send)" aria-label="消息内容" data-en-aria="Message"></textarea>
+              <button id="chat-send" class="primary sm" type="submit" data-en="Send">发送</button>
+            </div>
+            <p id="chat-error" role="alert"></p>
+            <span class="chat-note" data-en="Visible to everyone on the board; do not share secrets.">所有访问者可见，请勿发送敏感信息；Enter 发送，Shift+Enter 换行。</span>
+          </form>
+        </aside>
+
+        <aside class="panel section activity" aria-labelledby="activity-title">
+          <span class="eyebrow">Activity</span>
+          <h2 id="activity-title" data-en="Activity log">使用记录</h2>
+          <select id="activity-filter" aria-label="筛选使用记录" data-en-aria="Filter activity"><option value="" data-en="All resources">全部资源</option></select>
+          <div class="act-actions"><span id="activity-count"></span></div>
+          <ul id="timeline" class="timeline"></ul>
+        </aside>
+      </div>
     </div>
   </main>
 
@@ -305,6 +350,8 @@ const rounded = value => value == null ? '—' : Math.round(value) + '%';
 const SLOTS = 48;
 let board;
 let activity = [];
+let messages = [];
+let chatInitialized = false;
 let usageReport;
 let usageDay = 0;
 let usageMetric = 'utilization';
@@ -313,6 +360,7 @@ let noticeTimer;
 let refreshing = false;
 const managementKey = 'npu-board-owner-v1';
 const reservationsKey = 'npu-board-reservations-v1';
+const messagesKey = 'npu-board-messages-v1';
 const langKey = 'npu-board-lang';
 const storage = {
   get(key) { try { return localStorage.getItem(key); } catch { return null; } },
@@ -326,6 +374,7 @@ try {
 } catch { /* Storage may be unavailable. */ }
 let key = storage.get(managementKey);
 let owned = loadJson(reservationsKey, {});
+let ownedMessages = loadJson(messagesKey, {});
 let lang = storage.get(langKey) === 'en' ? 'en' : 'zh';
 const L = (zh, en) => lang === 'en' ? en : zh;
 
@@ -391,6 +440,15 @@ function remember(id, expires) {
   storage.set(reservationsKey, JSON.stringify(owned));
 }
 
+function rememberMessage(id, active) {
+  const entries = Object.entries(ownedMessages).slice(-199);
+  const current = Object.fromEntries(entries);
+  if (active) current[id] = Date.now();
+  else delete current[id];
+  ownedMessages = current;
+  storage.set(messagesKey, JSON.stringify(ownedMessages));
+}
+
 async function api(path, method, body) {
   const response = await fetch(apiUrl(path), {
     method,
@@ -425,6 +483,11 @@ const serverErrors = {
   '请求来源无效': 'Invalid request origin',
   '页面不存在': 'Not found',
   '看板服务暂时不可用，请稍后重试': 'The board service is temporarily unavailable; please try again later',
+  '请从看板发送消息': 'Please send messages from the board',
+  '请输入消息内容（1 至 300 字）': 'Enter a message (1–300 characters)',
+  '发送过于频繁，请稍后再试': 'Sending too fast; please wait a few seconds',
+  '无法撤回该消息': 'You cannot delete this message',
+  '消息不存在或无权撤回': 'Message not found or you cannot delete it',
 };
 
 function ranges(ids) {
@@ -593,6 +656,48 @@ function describe(item) {
   };
   details.expire = details.release;
   return { title: titles[item.type] ?? item.type, detail: details[item.type]?.() ?? name };
+}
+
+async function removeMessage(item) {
+  if (!window.confirm(L('撤回这条消息？', 'Delete this message?'))) return;
+  try {
+    await api('/api/messages/' + item.id, 'DELETE');
+    rememberMessage(item.id, false);
+    messages = messages.filter(entry => entry.id !== item.id);
+    renderMessages();
+    notify(L('已撤回消息', 'Message deleted'));
+  } catch (error) {
+    notify(error.message);
+  }
+}
+
+function renderMessages(forceScroll = false) {
+  const list = el('chat-list');
+  const nearBottom = forceScroll || !chatInitialized || (list.scrollHeight - list.scrollTop - list.clientHeight < 40);
+  el('chat-count').textContent = L(messages.length + ' 条', messages.length + ' msg');
+  if (!messages.length) {
+    list.replaceChildren(node('li', L('暂无消息。需要拼卡、问进度或提醒大家时，可以直接在这里留言。',
+      'No messages yet. Post here to coordinate NPU usage with the team.'), 'empty'));
+    return;
+  }
+  list.replaceChildren(...messages.map(item => {
+    const mine = Boolean(ownedMessages[item.id]);
+    const row = node('li', null, 'msg' + (mine ? ' mine' : ''));
+    const head = node('div', null, 'msg-head');
+    const author = node('span', null, 'msg-author');
+    author.append(node('strong', item.name));
+    if (item.team) author.append(node('span', item.team, 'msg-team'));
+    const meta = node('span', null, 'msg-meta');
+    const stamp = node('time', time(item.at));
+    stamp.dateTime = new Date(item.at).toISOString();
+    meta.append(stamp);
+    if (mine) meta.append(button(L('撤回', 'Delete'), () => removeMessage(item), 'msg-del'));
+    head.append(author, meta);
+    row.append(head, node('p', item.text, 'msg-text'));
+    return row;
+  }));
+  chatInitialized = true;
+  if (nearBottom) list.scrollTop = list.scrollHeight;
 }
 
 function renderActivity() {
@@ -857,14 +962,17 @@ async function refresh() {
   if (refreshing) return;
   refreshing = true;
   try {
-    const [boardResponse, activityResponse] = await Promise.all([
+    const [boardResponse, activityResponse, messagesResponse] = await Promise.all([
       fetch(apiUrl('/api/board'), { cache: 'no-store' }),
       fetch(apiUrl('/api/activity'), { cache: 'no-store' }).catch(() => null),
+      fetch(apiUrl('/api/messages'), { cache: 'no-store' }).catch(() => null),
     ]);
     if (!boardResponse.ok) throw new Error();
     board = await boardResponse.json();
     if (activityResponse?.ok) activity = (await activityResponse.json()).events;
+    if (messagesResponse?.ok) messages = (await messagesResponse.json()).messages;
     render();
+    renderMessages();
     if (usageDialog.open) loadUsage();
   } catch {
     el('sync-card').classList.remove('active');
@@ -938,6 +1046,7 @@ el('lang').addEventListener('click', () => {
     renderStrip([]);
     renderActivity();
   }
+  renderMessages();
   if (dialog.open && board) renderChoices();
   if (usageDialog.open) renderUsage();
 });
@@ -1001,6 +1110,8 @@ el('form').addEventListener('submit', async event => {
       remember(result.id, result.endsAt);
       storage.set('npu-board-team', team);
       storage.set('npu-board-name', name);
+      if (!el('chat-name').value) el('chat-name').value = name;
+      if (!el('chat-team').value) el('chat-team').value = team;
     }
     dialog.close();
     await refresh();
@@ -1015,15 +1126,49 @@ el('form').addEventListener('submit', async event => {
     el('submit').disabled = false;
   }
 });
+el('chat-name').value = storage.get('npu-board-name') || '';
+el('chat-team').value = storage.get('npu-board-team') || '';
+el('chat-text').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    el('chat-form').requestSubmit();
+  }
+});
+el('chat-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  el('chat-error').textContent = '';
+  const name = el('chat-name').value.trim();
+  const team = el('chat-team').value.trim();
+  const text = el('chat-text').value.trim();
+  if (!name || !text) return;
+  el('chat-send').disabled = true;
+  try {
+    const created = await api('/api/messages', 'POST', { name, team, text });
+    rememberMessage(created.id, true);
+    storage.set('npu-board-name', name);
+    if (team) storage.set('npu-board-team', team);
+    el('chat-text').value = '';
+    messages = [...messages.slice(-99), created];
+    renderMessages(true);
+  } catch (error) {
+    el('chat-error').textContent = error.message;
+  } finally {
+    el('chat-send').disabled = false;
+  }
+});
 window.addEventListener('storage', event => {
   if (event.key === reservationsKey) {
     owned = loadJson(reservationsKey, {});
     if (board) render();
+  } else if (event.key === messagesKey) {
+    ownedMessages = loadJson(messagesKey, {});
+    renderMessages();
   }
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 applyLanguage();
 renderStrip([]);
+renderMessages();
 refresh();
 setInterval(refresh, 15_000);
 </script>

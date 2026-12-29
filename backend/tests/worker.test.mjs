@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -14,7 +14,7 @@ function database() {
   const connection = new DatabaseSync(':memory:');
   connection.exec(schema);
   connection.exec(readFileSync(new URL('../drizzle/0002_employee_suffix.sql', import.meta.url), 'utf8'));
-  for (const migration of ['0003_employee', '0004_activity', '0005_name', '0006_fifth_machine']) {
+  for (const migration of ['0003_employee', '0004_activity', '0005_name', '0006_fifth_machine', '0007_messages']) {
     connection.exec(readFileSync(new URL('../drizzle/' + migration + '.sql', import.meta.url), 'utf8'));
   }
   return {
@@ -247,4 +247,59 @@ test('GitHub raw relay supports auth token, history backfill and pull throttling
   assert.equal(report.cells.length, 1);
   assert.equal(report.cells[0][1], 1);
   assert.equal(report.summary.minutes >= 2, true);
+});
+
+test('shared team chat supports posting, rate limiting, owner deletion and Pages CORS', async () => {
+  const origin = 'https://huangzjun.github.io';
+  const { call, db } = app({ PAGES_ORIGIN: origin });
+
+  // Also ensure auto table creation works if migration has not yet been run manually.
+  db.connection.exec('DROP TABLE messages');
+  const empty = await call('/api/messages', 'GET', null, { origin });
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers.get('access-control-allow-origin'), origin);
+  assert.deepEqual((await empty.json()).messages, []);
+
+  // Validation and origin checks
+  assert.equal((await call('/api/messages', 'POST', { name: '张三', text: 'hi' }, { origin: 'https://other.github.io', 'x-board-key': owner })).status, 403);
+  assert.equal((await call('/api/messages', 'POST', { name: '张三', text: 'hi' })).status, 400);
+  assert.equal((await call('/api/messages', 'POST', { name: '张三', text: '   ' }, { 'x-board-key': owner })).status, 400);
+  assert.equal((await call('/api/messages', 'POST', { name: '张三', text: 'x'.repeat(301) }, { 'x-board-key': owner })).status, 400);
+
+  // Post a message from owner and another from outsider
+  const firstRes = await call('/api/messages', 'POST', { name: '张三', team: '多模态组', text: '195.121.1.17 卡 4 还有 20 分钟跑完' }, { origin, 'x-board-key': owner });
+  assert.equal(firstRes.status, 201);
+  assert.equal(firstRes.headers.get('access-control-allow-origin'), origin);
+  const first = await firstRes.json();
+
+  // Same browser immediately hits 3s cooldown; another user can post right away
+  assert.equal((await call('/api/messages', 'POST', { name: '张三', text: '连发测试' }, { 'x-board-key': owner })).status, 429);
+  const secondRes = await call('/api/messages', 'POST', { name: '李四', text: '收到，等会接力' }, { 'x-board-key': outsider });
+  assert.equal(secondRes.status, 201);
+
+  const listRes = await call('/api/messages');
+  const raw = await listRes.text();
+  assert.doesNotMatch(raw, /key_hash/);
+  const { messages } = JSON.parse(raw);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].id, first.id);
+  assert.equal(messages[1].name, '李四');
+
+  // Only author can delete their own message
+  assert.equal((await call('/api/messages/' + first.id, 'DELETE', null, { 'x-board-key': outsider })).status, 404);
+  const delRes = await call('/api/messages/' + first.id, 'DELETE', null, { origin, 'x-board-key': owner });
+  assert.equal(delRes.status, 204);
+  assert.equal(delRes.headers.get('access-control-allow-origin'), origin);
+  assert.equal((await (await call('/api/messages')).json()).messages.length, 1);
+});
+
+test('index.html CSP hashes match inline style and script', () => {
+  const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  const style = html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(style && script);
+  const styleHash = createHash('sha256').update(style, 'utf8').digest('base64');
+  const scriptHash = createHash('sha256').update(script, 'utf8').digest('base64');
+  assert.match(html, new RegExp(`style-src 'sha256-${styleHash.replace(/[+]/g, '\\+')}'`));
+  assert.match(html, new RegExp(`script-src 'sha256-${scriptHash.replace(/[+]/g, '\\+')}'`));
 });

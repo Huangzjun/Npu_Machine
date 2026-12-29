@@ -16,7 +16,7 @@ python3 tests/collector_test.py
 
 `dist/server/index.js` 是 Sites 的 Worker 入口。数据库绑定为 `DB`，SQL 迁移在 `drizzle/` 下。每台机器在 Sites 的环境变量中使用独立的 `COLLECTOR_TOKEN_1` 至 `COLLECTOR_TOKEN_5`。公开接口 `GET /api/board` 只返回机器 IP、指标和团队登记，机器编号 1 至 5 依次对应 `worker.mjs` 中 `MACHINE_HOSTS` 的五个 IP。
 
-使用记录和使用统计保存在服务端，所有访问者看到的一致。`GET /api/activity` 返回最近 200 条记录：登记、续期、释放由对应请求写入，到期释放在清理过期登记时补记，任务启停和机器中断、恢复在机器上报时与上一份快照对比得出。每次上报还按分钟写入一条利用率采样，`GET /api/usage?from=<毫秒>&to=<毫秒>` 按 30 分钟时段汇总某一天（页面传入本地零点）的采样和登记次数。采样保留 7 天，记录保留 30 天。
+使用记录和使用统计保存在服务端，所有访问者看到的一致。`GET /api/activity` 返回最近 200 条记录：登记、续期、释放由对应请求写入，到期释放在清理过期登记时补记，任务启停和机器中断、恢复在机器上报时与上一份快照对比得出。每次上报还按分钟写入一条利用率采样，`GET /api/usage?from=<毫秒>&to=<毫秒>` 按 30 分钟时段汇总某一天（页面传入本地零点）的采样和登记次数。采样保留 7 天，记录保留 30 天。团队交流消息通过 `GET/POST/DELETE /api/messages` 存取（对应 `drizzle/0007_messages.sql`，内置防刷屏限流，仅发送者所在浏览器可撤回，保留 30 天、展示最近 100 条）。
 
 ## 服务器采集
 
